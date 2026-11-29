@@ -48,8 +48,19 @@ public final class ThroughWallRenderer {
     private static final List<BlockPos> CHEST_POSITIONS =
         new ArrayList<>();
 
+    // Gradual Chunk Finder scanning
+    private static final List<ChunkPos> CHUNK_FINDER_QUEUE =
+        new ArrayList<>();
+
+    private static int chunkFinderIndex = 0;
+
+    private static int lastChunkFinderCenterX = Integer.MIN_VALUE;
+    private static int lastChunkFinderCenterZ = Integer.MIN_VALUE;
+    private static int lastChunkFinderRadius = -1;
+
+    private static Object lastChunkFinderWorld = null;
+
     private static long lastChestScan = 0L;
-    private static long lastChunkFinderScan = 0L;
 
     private static RenderLayer createLayer(
             String name,
@@ -200,24 +211,28 @@ public final class ThroughWallRenderer {
         }
     }
 
-    private static void refreshChunkFinder(
+    // Reset gradual scanning state
+    private static void resetChunkFinderQueue() {
+
+        CHUNK_FINDER_QUEUE.clear();
+
+        chunkFinderIndex = 0;
+
+        lastChunkFinderCenterX = Integer.MIN_VALUE;
+        lastChunkFinderCenterZ = Integer.MIN_VALUE;
+        lastChunkFinderRadius = -1;
+
+        lastChunkFinderWorld = null;
+    }
+
+    // Build the list of chunks to scan
+    private static void rebuildChunkFinderQueue(
             MinecraftClient client,
-            double maxDistance
+            int centerX,
+            int centerZ,
+            int radius
     ) {
-        long now = System.currentTimeMillis();
-
-        if (now - lastChunkFinderScan < 1000L) {
-            return;
-        }
-
-        lastChunkFinderScan = now;
-
-        int centerX = client.player.getChunkPos().x;
-        int centerZ = client.player.getChunkPos().z;
-
-        int radius = (int) Math.ceil(maxDistance / 16.0);
-
-        var chunkManager = client.world.getChunkManager();
+        CHUNK_FINDER_QUEUE.clear();
 
         for (int cx = centerX - radius;
              cx <= centerX + radius; cx++) {
@@ -225,17 +240,80 @@ public final class ThroughWallRenderer {
             for (int cz = centerZ - radius;
                  cz <= centerZ + radius; cz++) {
 
-                if (!chunkManager.isChunkLoaded(cx, cz)) {
-                    continue;
-                }
-
-                WorldChunk chunk =
-                    chunkManager.getWorldChunk(cx, cz);
-
-                if (chunk != null) {
-                    ChunkFinder.scan(chunk);
-                }
+                CHUNK_FINDER_QUEUE.add(
+                    new ChunkPos(cx, cz)
+                );
             }
+        }
+
+        chunkFinderIndex = 0;
+
+        lastChunkFinderCenterX = centerX;
+        lastChunkFinderCenterZ = centerZ;
+        lastChunkFinderRadius = radius;
+
+        lastChunkFinderWorld = client.world;
+    }
+
+    // Scan only one chunk per render frame
+    private static void refreshChunkFinder(
+            MinecraftClient client,
+            double maxDistance
+    ) {
+        int centerX = client.player.getChunkPos().x;
+        int centerZ = client.player.getChunkPos().z;
+
+        int radius = (int) Math.ceil(maxDistance / 16.0);
+
+        boolean needsRebuild =
+            CHUNK_FINDER_QUEUE.isEmpty()
+            || centerX != lastChunkFinderCenterX
+            || centerZ != lastChunkFinderCenterZ
+            || radius != lastChunkFinderRadius
+            || client.world != lastChunkFinderWorld;
+
+        if (needsRebuild) {
+
+            rebuildChunkFinderQueue(
+                client,
+                centerX,
+                centerZ,
+                radius
+            );
+        }
+
+        // Finished one complete cycle
+        if (chunkFinderIndex >= CHUNK_FINDER_QUEUE.size()) {
+
+            rebuildChunkFinderQueue(
+                client,
+                centerX,
+                centerZ,
+                radius
+            );
+        }
+
+        if (CHUNK_FINDER_QUEUE.isEmpty()) {
+            return;
+        }
+
+        // Take only one chunk this frame
+        ChunkPos pos =
+            CHUNK_FINDER_QUEUE.get(chunkFinderIndex);
+
+        chunkFinderIndex++;
+
+        var chunkManager = client.world.getChunkManager();
+
+        if (!chunkManager.isChunkLoaded(pos.x, pos.z)) {
+            return;
+        }
+
+        WorldChunk chunk =
+            chunkManager.getWorldChunk(pos.x, pos.z);
+
+        if (chunk != null) {
+            ChunkFinder.scan(chunk);
         }
     }
 
@@ -259,7 +337,6 @@ public final class ThroughWallRenderer {
 
         matrices.push();
 
-        // The main render matrix already has camera translation.
         matrices.translate(x, y, z);
 
         matrices.multiply(
@@ -325,10 +402,13 @@ public final class ThroughWallRenderer {
         }
 
         if (showChunkFinder) {
+
             refreshChunkFinder(client, maxDistance);
+
         } else {
+
             ChunkFinder.clear();
-            lastChunkFinderScan = 0L;
+            resetChunkFinderQueue();
         }
 
         VertexConsumer vertex =
@@ -465,25 +545,25 @@ public final class ThroughWallRenderer {
                 int blue;
 
                 if (types > 1) {
-                    // Mixed activity
+
                     red = 255;
                     green = 220;
                     blue = 0;
 
                 } else if (hasRedstone) {
-                    // Redstone
+
                     red = 190;
                     green = 40;
                     blue = 255;
 
                 } else if (hasStorage) {
-                    // Storage
+
                     red = 40;
                     green = 170;
                     blue = 255;
 
                 } else {
-                    // Machines
+
                     red = 255;
                     green = 125;
                     blue = 25;
@@ -509,7 +589,6 @@ public final class ThroughWallRenderer {
                     alpha
                 );
 
-                // Number above the chunk marker
                 renderChunkLabel(
                     client,
                     consumers,
@@ -630,4 +709,4 @@ public final class ThroughWallRenderer {
         v.vertex(m, x3, y3, z3).color(red, green, blue, alpha);
         v.vertex(m, x4, y4, z4).color(red, green, blue, alpha);
     }
-            }
+                }
