@@ -22,8 +22,6 @@ public final class ChunkFinder {
         new HashMap<>();
 
     private static final long SCAN_INTERVAL = 5000L;
-
-    // Keep results longer because scanning is now gradual.
     private static final long RESULT_TIMEOUT = 60000L;
 
     private static final int MINIMUM_ELEMENTS = 3;
@@ -84,11 +82,13 @@ public final class ChunkFinder {
         // Redstone components
         BlockPos.Mutable mutable = new BlockPos.Mutable();
 
+        int bottomY = chunk.getBottomY();
+        int topY = bottomY + chunk.getHeight();
+
         for (int x = 0; x < 16; x++) {
             for (int z = 0; z < 16; z++) {
 
-                for (int y = chunk.getBottomY();
-                     y < chunk.getTopY(); y++) {
+                for (int y = bottomY; y < topY; y++) {
 
                     mutable.set(
                         pos.getStartX() + x,
