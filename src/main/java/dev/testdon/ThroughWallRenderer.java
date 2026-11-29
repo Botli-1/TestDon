@@ -238,6 +238,10 @@ private static void refreshChunkFinder(
     }
 }
 
+private static int clampColor(int value) {
+    return Math.max(0, Math.min(255, value));
+}
+
 private static void render(WorldRenderContext context) {
 
     MinecraftClient client = MinecraftClient.getInstance();
@@ -281,9 +285,8 @@ private static void render(WorldRenderContext context) {
         ChunkFinder.clear();
     }
 
-    RenderLayer activeLayer = THROUGH_WALLS_LAYER;
-
-    VertexConsumer vertex = consumers.getBuffer(activeLayer);
+    VertexConsumer vertex =
+        consumers.getBuffer(THROUGH_WALLS_LAYER);
 
     matrices.push();
     matrices.translate(-camera.x, -camera.y, -camera.z);
@@ -323,21 +326,29 @@ private static void render(WorldRenderContext context) {
         }
     }
 
-    // Chest ESP
+    // Chest ESP - RGB Color
     if (showChests) {
 
-        for (BlockPos pos : CHEST_POSITIONS) {
+        int red = clampColor(TestDonSettings.chestRed);
+        int green = clampColor(TestDonSettings.chestGreen);
+        int blue = clampColor(TestDonSettings.chestBlue);
+        int alpha = clampColor(TestDonSettings.chestOpacity);
 
-            drawBox(
-                vertex, entry,
-                pos.getX(),
-                pos.getY(),
-                pos.getZ(),
-                pos.getX() + 1,
-                pos.getY() + 1,
-                pos.getZ() + 1,
-                125
-            );
+        if (TestDonSettings.chestBox) {
+
+            for (BlockPos pos : CHEST_POSITIONS) {
+
+                drawColoredBox(
+                    vertex, entry,
+                    pos.getX(),
+                    pos.getY(),
+                    pos.getZ(),
+                    pos.getX() + 1,
+                    pos.getY() + 1,
+                    pos.getZ() + 1,
+                    red, green, blue, alpha
+                );
+            }
         }
     }
 
@@ -405,6 +416,7 @@ private static void render(WorldRenderContext context) {
     matrices.pop();
 }
 
+// Original box drawing - other ESP modules
 private static void drawBox(
     VertexConsumer v,
     MatrixStack.Entry m,
@@ -438,6 +450,46 @@ private static void drawBox(
         x2,y1,z2, x1,y1,z2, alpha);
 }
 
+// Colored box drawing - Chest ESP
+private static void drawColoredBox(
+    VertexConsumer v,
+    MatrixStack.Entry m,
+    float x1, float y1, float z1,
+    float x2, float y2, float z2,
+    int red, int green, int blue, int alpha
+) {
+
+    coloredQuad(v, m,
+        x1,y1,z2, x2,y1,z2,
+        x2,y2,z2, x1,y2,z2,
+        red, green, blue, alpha);
+
+    coloredQuad(v, m,
+        x2,y1,z1, x1,y1,z1,
+        x1,y2,z1, x2,y2,z1,
+        red, green, blue, alpha);
+
+    coloredQuad(v, m,
+        x1,y1,z1, x1,y1,z2,
+        x1,y2,z2, x1,y2,z1,
+        red, green, blue, alpha);
+
+    coloredQuad(v, m,
+        x2,y1,z2, x2,y1,z1,
+        x2,y2,z1, x2,y2,z2,
+        red, green, blue, alpha);
+
+    coloredQuad(v, m,
+        x1,y2,z2, x2,y2,z2,
+        x2,y2,z1, x1,y2,z1,
+        red, green, blue, alpha);
+
+    coloredQuad(v, m,
+        x1,y1,z1, x2,y1,z1,
+        x2,y1,z2, x1,y1,z2,
+        red, green, blue, alpha);
+}
+
 private static void quad(
     VertexConsumer v,
     MatrixStack.Entry m,
@@ -452,6 +504,22 @@ private static void quad(
     v.vertex(m, x2, y2, z2).color(255, 0, 0, alpha);
     v.vertex(m, x3, y3, z3).color(255, 0, 0, alpha);
     v.vertex(m, x4, y4, z4).color(255, 0, 0, alpha);
+}
+
+private static void coloredQuad(
+    VertexConsumer v,
+    MatrixStack.Entry m,
+    float x1, float y1, float z1,
+    float x2, float y2, float z2,
+    float x3, float y3, float z3,
+    float x4, float y4, float z4,
+    int red, int green, int blue, int alpha
+) {
+
+    v.vertex(m, x1, y1, z1).color(red, green, blue, alpha);
+    v.vertex(m, x2, y2, z2).color(red, green, blue, alpha);
+    v.vertex(m, x3, y3, z3).color(red, green, blue, alpha);
+    v.vertex(m, x4, y4, z4).color(red, green, blue, alpha);
 }
 
 }
