@@ -1,4 +1,3 @@
-
 package dev.testdon;
 
 import java.util.ArrayList;
@@ -17,6 +16,13 @@ import net.fabricmc.fabric.api.client.rendering.v1.world.WorldRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.world.WorldRenderEvents;
 
 import net.minecraft.block.Blocks;
+import net.minecraft.block.ShulkerBoxBlock;
+import net.minecraft.block.BarrelBlock;
+import net.minecraft.block.HopperBlock;
+import net.minecraft.block.DispenserBlock;
+import net.minecraft.block.DropperBlock;
+import net.minecraft.block.AbstractFurnaceBlock;
+
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.RenderLayer;
 import net.minecraft.client.render.RenderSetup;
@@ -24,382 +30,428 @@ import net.minecraft.client.render.VertexConsumer;
 import net.minecraft.client.render.VertexConsumerProvider;
 import net.minecraft.client.render.VertexFormats;
 import net.minecraft.client.util.math.MatrixStack;
+
 import net.minecraft.entity.Entity;
+
 import net.minecraft.util.Identifier;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.Vec3d;
+
 import net.minecraft.world.chunk.WorldChunk;
 
 public final class ThroughWallRenderer {
 
-    private ThroughWallRenderer() {}
+private ThroughWallRenderer() {}
 
-    private static final List<BlockPos> CHEST_POSITIONS =
-        new ArrayList<>();
+private static final List<BlockPos> CHEST_POSITIONS =
+    new ArrayList<>();
 
-    private static long lastChestScan = 0L;
-    private static long lastChunkFinderScan = 0L;
+private static long lastChestScan = 0L;
+private static long lastChunkFinderScan = 0L;
 
-    private static RenderLayer createLayer(
-            String name,
-            String pipelineName,
-            DepthTestFunction depthTest
-    ) {
-        RenderPipeline pipeline =
-            RenderPipelinesAccessor.register(
-                RenderPipeline.builder(
-                    RenderPipelinesAccessor.getPositionColorSnippet()
-                )
-                .withLocation(
-                    Identifier.of("testdon", "pipeline/" + pipelineName)
-                )
-                .withVertexFormat(
-                    VertexFormats.POSITION_COLOR,
-                    VertexFormat.DrawMode.QUADS
-                )
-                .withBlend(BlendFunction.TRANSLUCENT)
-                .withDepthTestFunction(depthTest)
-                .withDepthWrite(false)
-                .withCull(false)
-                .build()
-            );
-
-        return RenderLayerAccessor.testdon$create(
-            name,
-            RenderSetup.builder(pipeline).translucent().build()
+private static RenderLayer createLayer(
+        String name,
+        String pipelineName,
+        DepthTestFunction depthTest
+) {
+    RenderPipeline pipeline =
+        RenderPipelinesAccessor.register(
+            RenderPipeline.builder(
+                RenderPipelinesAccessor.getPositionColorSnippet()
+            )
+            .withLocation(
+                Identifier.of("testdon", "pipeline/" + pipelineName)
+            )
+            .withVertexFormat(
+                VertexFormats.POSITION_COLOR,
+                VertexFormat.DrawMode.QUADS
+            )
+            .withBlend(BlendFunction.TRANSLUCENT)
+            .withDepthTestFunction(depthTest)
+            .withDepthWrite(false)
+            .withCull(false)
+            .build()
         );
+
+    return RenderLayerAccessor.testdon$create(
+        name,
+        RenderSetup.builder(pipeline).translucent().build()
+    );
+}
+
+private static final RenderLayer THROUGH_WALLS_LAYER =
+    createLayer(
+        "testdon_through_walls",
+        "through_walls",
+        DepthTestFunction.NO_DEPTH_TEST
+    );
+
+private static final RenderLayer NORMAL_LAYER =
+    createLayer(
+        "testdon_normal",
+        "normal",
+        DepthTestFunction.LEQUAL_DEPTH_TEST
+    );
+
+public static void register() {
+    WorldRenderEvents.AFTER_ENTITIES.register(
+        ThroughWallRenderer::render
+    );
+}
+
+// Container type detection
+private static boolean isContainerEnabled(
+        net.minecraft.block.BlockState state
+) {
+    var block = state.getBlock();
+
+    if (state.isOf(Blocks.CHEST))
+        return TestDonSettings.chestNormal;
+
+    if (state.isOf(Blocks.TRAPPED_CHEST))
+        return TestDonSettings.chestTrapped;
+
+    if (state.isOf(Blocks.ENDER_CHEST))
+        return TestDonSettings.chestEnder;
+
+    if (block instanceof ShulkerBoxBlock)
+        return TestDonSettings.chestShulker;
+
+    if (block instanceof BarrelBlock)
+        return TestDonSettings.chestBarrel;
+
+    if (block instanceof HopperBlock)
+        return TestDonSettings.chestHopper;
+
+    if (block instanceof DispenserBlock)
+        return TestDonSettings.chestDispenser;
+
+    if (block instanceof DropperBlock)
+        return TestDonSettings.chestDropper;
+
+    if (block instanceof AbstractFurnaceBlock)
+        return TestDonSettings.chestFurnace;
+
+    return false;
+}
+
+private static void refreshChestPositions(
+        MinecraftClient client,
+        Vec3d camera,
+        double maxDistance
+) {
+    long now = System.currentTimeMillis();
+
+    if (now - lastChestScan < 1000L) {
+        return;
     }
 
-    private static final RenderLayer THROUGH_WALLS_LAYER =
-        createLayer(
-            "testdon_through_walls",
-            "through_walls",
-            DepthTestFunction.NO_DEPTH_TEST
-        );
+    lastChestScan = now;
+    CHEST_POSITIONS.clear();
 
-    private static final RenderLayer NORMAL_LAYER =
-        createLayer(
-            "testdon_normal",
-            "normal",
-            DepthTestFunction.LEQUAL_DEPTH_TEST
-        );
+    int centerX = client.player.getChunkPos().x;
+    int centerZ = client.player.getChunkPos().z;
 
-    public static void register() {
-        WorldRenderEvents.AFTER_ENTITIES.register(
-            ThroughWallRenderer::render
-        );
-    }
+    int radius = (int) Math.ceil(maxDistance / 16.0);
 
-    private static void refreshChestPositions(
-            MinecraftClient client,
-            Vec3d camera,
-            double maxDistance
-    ) {
-        long now = System.currentTimeMillis();
+    var chunkManager = client.world.getChunkManager();
 
-        if (now - lastChestScan < 1000L) {
-            return;
-        }
+    for (int cx = centerX - radius;
+         cx <= centerX + radius; cx++) {
 
-        lastChestScan = now;
-        CHEST_POSITIONS.clear();
+        for (int cz = centerZ - radius;
+             cz <= centerZ + radius; cz++) {
 
-        int centerX = client.player.getChunkPos().x;
-        int centerZ = client.player.getChunkPos().z;
-
-        int radius = (int) Math.ceil(maxDistance / 16.0);
-
-        var chunkManager = client.world.getChunkManager();
-
-        for (int cx = centerX - radius;
-             cx <= centerX + radius; cx++) {
-
-            for (int cz = centerZ - radius;
-                 cz <= centerZ + radius; cz++) {
-
-                if (!chunkManager.isChunkLoaded(cx, cz)) {
-                    continue;
-                }
-
-                WorldChunk chunk =
-                    chunkManager.getWorldChunk(cx, cz);
-
-                if (chunk == null) {
-                    continue;
-                }
-
-                for (var blockEntity :
-                        chunk.getBlockEntities().values()) {
-
-                    var state = blockEntity.getCachedState();
-
-                    if (!state.isOf(Blocks.CHEST)
-                            && !state.isOf(Blocks.TRAPPED_CHEST)
-                            && !state.isOf(Blocks.ENDER_CHEST)) {
-                        continue;
-                    }
-
-                    BlockPos pos = blockEntity.getPos();
-
-                    double dx = pos.getX() + 0.5 - camera.x;
-                    double dy = pos.getY() + 0.5 - camera.y;
-                    double dz = pos.getZ() + 0.5 - camera.z;
-
-                    if (dx * dx + dy * dy + dz * dz
-                            <= maxDistance * maxDistance) {
-                        CHEST_POSITIONS.add(pos.toImmutable());
-                    }
-                }
+            if (!chunkManager.isChunkLoaded(cx, cz)) {
+                continue;
             }
-        }
-    }
 
-    private static void refreshChunkFinder(
-            MinecraftClient client,
-            double maxDistance
-    ) {
-        long now = System.currentTimeMillis();
+            WorldChunk chunk =
+                chunkManager.getWorldChunk(cx, cz);
 
-        if (now - lastChunkFinderScan < 1000L) {
-            return;
-        }
-
-        lastChunkFinderScan = now;
-
-        int centerX = client.player.getChunkPos().x;
-        int centerZ = client.player.getChunkPos().z;
-
-        int radius = (int) Math.ceil(maxDistance / 16.0);
-
-        var chunkManager = client.world.getChunkManager();
-
-        for (int cx = centerX - radius;
-             cx <= centerX + radius; cx++) {
-
-            for (int cz = centerZ - radius;
-                 cz <= centerZ + radius; cz++) {
-
-                if (!chunkManager.isChunkLoaded(cx, cz)) {
-                    continue;
-                }
-
-                WorldChunk chunk =
-                    chunkManager.getWorldChunk(cx, cz);
-
-                if (chunk != null) {
-                    ChunkFinder.scan(chunk);
-                }
+            if (chunk == null) {
+                continue;
             }
-        }
-    }
 
-    private static void render(WorldRenderContext context) {
-        MinecraftClient client = MinecraftClient.getInstance();
+            for (var blockEntity :
+                    chunk.getBlockEntities().values()) {
 
-        if (client.world == null || client.player == null) {
-            return;
-        }
+                var state = blockEntity.getCachedState();
 
-        boolean showEntities = TestDonSettings.entities;
-        boolean showChests = TestDonSettings.chests;
-        boolean showSounds = TestDonSettings.sounds;
-        boolean showChunkFinder = TestDonSettings.chunkFinder;
-
-        if (!showEntities && !showChests
-                && !showSounds && !showChunkFinder) {
-            return;
-        }
-
-        MatrixStack matrices = context.matrices();
-        VertexConsumerProvider consumers = context.consumers();
-
-        if (matrices == null || consumers == null) {
-            return;
-        }
-
-        Vec3d camera =
-            client.gameRenderer.getCamera().getCameraPos();
-
-        double maxDistance =
-            client.options.getViewDistance().getValue() * 16.0;
-
-        if (showChests) {
-            refreshChestPositions(client, camera, maxDistance);
-        } else {
-            CHEST_POSITIONS.clear();
-        }
-
-        if (showChunkFinder) {
-            refreshChunkFinder(client, maxDistance);
-        } else {
-            ChunkFinder.clear();
-        }
-
-        RenderLayer activeLayer = THROUGH_WALLS_LAYER;
-
-        VertexConsumer vertex = consumers.getBuffer(activeLayer);
-
-        matrices.push();
-        matrices.translate(-camera.x, -camera.y, -camera.z);
-
-        MatrixStack.Entry entry = matrices.peek();
-
-        // Entity ESP
-        if (showEntities) {
-            for (Entity entity : client.world.getEntities()) {
-
-                if (entity == client.player || entity.isRemoved()) {
+                if (!isContainerEnabled(state)) {
                     continue;
                 }
 
-                double dx = entity.getX() - camera.x;
-                double dy = entity.getY() - camera.y;
-                double dz = entity.getZ() - camera.z;
+                BlockPos pos = blockEntity.getPos();
+
+                double dx = pos.getX() + 0.5 - camera.x;
+                double dy = pos.getY() + 0.5 - camera.y;
+                double dz = pos.getZ() + 0.5 - camera.z;
 
                 if (dx * dx + dy * dy + dz * dz
-                        > maxDistance * maxDistance) {
-                    continue;
+                        <= maxDistance * maxDistance) {
+
+                    CHEST_POSITIONS.add(pos.toImmutable());
                 }
-
-                var box = entity.getBoundingBox();
-
-                drawBox(
-                    vertex, entry,
-                    (float) box.minX,
-                    (float) box.minY,
-                    (float) box.minZ,
-                    (float) box.maxX,
-                    (float) box.maxY,
-                    (float) box.maxZ,
-                    150
-                );
             }
         }
+    }
+}
 
-        // Chest ESP
-        if (showChests) {
-            for (BlockPos pos : CHEST_POSITIONS) {
+private static void refreshChunkFinder(
+        MinecraftClient client,
+        double maxDistance
+) {
+    long now = System.currentTimeMillis();
 
-                drawBox(
-                    vertex, entry,
-                    pos.getX(),
-                    pos.getY(),
-                    pos.getZ(),
-                    pos.getX() + 1,
-                    pos.getY() + 1,
-                    pos.getZ() + 1,
-                    125
-                );
-            }
-        }
-
-        // Sound markers
-        if (showSounds) {
-            for (SoundMarkers.Marker marker : SoundMarkers.snapshot()) {
-
-                float x = (float) marker.x();
-                float y = (float) marker.y();
-                float z = (float) marker.z();
-
-                float size = 0.2f;
-
-                drawBox(
-                    vertex, entry,
-                    x - size, y - size, z - size,
-                    x + size, y + size, z + size,
-                    90
-                );
-            }
-        }
-
-        // Chunk Finder
-        if (showChunkFinder) {
-            Map<Long, Integer> results = ChunkFinder.snapshot();
-
-            double markerY = client.player.getY();
-
-            for (Map.Entry<Long, Integer> result :
-                    results.entrySet()) {
-
-                long key = result.getKey();
-
-                ChunkPos pos = new ChunkPos(
-                    (int) (key & 0xFFFFFFFFL),
-                    (int) (key >> 32)
-                );
-
-                double chunkCenterX = pos.getStartX() + 8.0;
-                double chunkCenterZ = pos.getStartZ() + 8.0;
-
-                double dx = chunkCenterX - camera.x;
-                double dz = chunkCenterZ - camera.z;
-
-                if (dx * dx + dz * dz
-                        > maxDistance * maxDistance) {
-                    continue;
-                }
-
-                drawBox(
-                    vertex, entry,
-                    pos.getStartX(),
-                    (float) markerY,
-                    pos.getStartZ(),
-                    pos.getStartX() + 16,
-                    (float) markerY + 0.08f,
-                    pos.getStartZ() + 16,
-                    55
-                );
-            }
-        }
-
-        matrices.pop();
+    if (now - lastChunkFinderScan < 1000L) {
+        return;
     }
 
-    private static void drawBox(
-        VertexConsumer v,
-        MatrixStack.Entry m,
-        float x1, float y1, float z1,
-        float x2, float y2, float z2,
-        int alpha
-    ) {
-        quad(v, m,
-            x1,y1,z2, x2,y1,z2,
-            x2,y2,z2, x1,y2,z2, alpha);
+    lastChunkFinderScan = now;
 
-        quad(v, m,
-            x2,y1,z1, x1,y1,z1,
-            x1,y2,z1, x2,y2,z1, alpha);
+    int centerX = client.player.getChunkPos().x;
+    int centerZ = client.player.getChunkPos().z;
 
-        quad(v, m,
-            x1,y1,z1, x1,y1,z2,
-            x1,y2,z2, x1,y2,z1, alpha);
+    int radius = (int) Math.ceil(maxDistance / 16.0);
 
-        quad(v, m,
-            x2,y1,z2, x2,y1,z1,
-            x2,y2,z1, x2,y2,z2, alpha);
+    var chunkManager = client.world.getChunkManager();
 
-        quad(v, m,
-            x1,y2,z2, x2,y2,z2,
-            x2,y2,z1, x1,y2,z1, alpha);
+    for (int cx = centerX - radius;
+         cx <= centerX + radius; cx++) {
 
-        quad(v, m,
-            x1,y1,z1, x2,y1,z1,
-            x2,y1,z2, x1,y1,z2, alpha);
+        for (int cz = centerZ - radius;
+             cz <= centerZ + radius; cz++) {
+
+            if (!chunkManager.isChunkLoaded(cx, cz)) {
+                continue;
+            }
+
+            WorldChunk chunk =
+                chunkManager.getWorldChunk(cx, cz);
+
+            if (chunk != null) {
+                ChunkFinder.scan(chunk);
+            }
+        }
+    }
+}
+
+private static void render(WorldRenderContext context) {
+
+    MinecraftClient client = MinecraftClient.getInstance();
+
+    if (client.world == null || client.player == null) {
+        return;
     }
 
-    private static void quad(
-        VertexConsumer v,
-        MatrixStack.Entry m,
-        float x1, float y1, float z1,
-        float x2, float y2, float z2,
-        float x3, float y3, float z3,
-        float x4, float y4, float z4,
-        int alpha
-    ) {
-        v.vertex(m, x1, y1, z1).color(255, 0, 0, alpha);
-        v.vertex(m, x2, y2, z2).color(255, 0, 0, alpha);
-        v.vertex(m, x3, y3, z3).color(255, 0, 0, alpha);
-        v.vertex(m, x4, y4, z4).color(255, 0, 0, alpha);
+    boolean showEntities = TestDonSettings.entities;
+    boolean showChests = TestDonSettings.chests;
+    boolean showSounds = TestDonSettings.sounds;
+    boolean showChunkFinder = TestDonSettings.chunkFinder;
+
+    if (!showEntities && !showChests
+            && !showSounds && !showChunkFinder) {
+        return;
     }
-                    }
+
+    MatrixStack matrices = context.matrices();
+    VertexConsumerProvider consumers = context.consumers();
+
+    if (matrices == null || consumers == null) {
+        return;
+    }
+
+    Vec3d camera =
+        client.gameRenderer.getCamera().getCameraPos();
+
+    double maxDistance =
+        client.options.getViewDistance().getValue() * 16.0;
+
+    if (showChests) {
+        refreshChestPositions(client, camera, maxDistance);
+    } else {
+        CHEST_POSITIONS.clear();
+    }
+
+    if (showChunkFinder) {
+        refreshChunkFinder(client, maxDistance);
+    } else {
+        ChunkFinder.clear();
+    }
+
+    RenderLayer activeLayer = THROUGH_WALLS_LAYER;
+
+    VertexConsumer vertex = consumers.getBuffer(activeLayer);
+
+    matrices.push();
+    matrices.translate(-camera.x, -camera.y, -camera.z);
+
+    MatrixStack.Entry entry = matrices.peek();
+
+    // Entity ESP
+    if (showEntities) {
+
+        for (Entity entity : client.world.getEntities()) {
+
+            if (entity == client.player || entity.isRemoved()) {
+                continue;
+            }
+
+            double dx = entity.getX() - camera.x;
+            double dy = entity.getY() - camera.y;
+            double dz = entity.getZ() - camera.z;
+
+            if (dx * dx + dy * dy + dz * dz
+                    > maxDistance * maxDistance) {
+                continue;
+            }
+
+            var box = entity.getBoundingBox();
+
+            drawBox(
+                vertex, entry,
+                (float) box.minX,
+                (float) box.minY,
+                (float) box.minZ,
+                (float) box.maxX,
+                (float) box.maxY,
+                (float) box.maxZ,
+                150
+            );
+        }
+    }
+
+    // Chest ESP
+    if (showChests) {
+
+        for (BlockPos pos : CHEST_POSITIONS) {
+
+            drawBox(
+                vertex, entry,
+                pos.getX(),
+                pos.getY(),
+                pos.getZ(),
+                pos.getX() + 1,
+                pos.getY() + 1,
+                pos.getZ() + 1,
+                125
+            );
+        }
+    }
+
+    // Sound markers
+    if (showSounds) {
+
+        for (SoundMarkers.Marker marker : SoundMarkers.snapshot()) {
+
+            float x = (float) marker.x();
+            float y = (float) marker.y();
+            float z = (float) marker.z();
+
+            float size = 0.2f;
+
+            drawBox(
+                vertex, entry,
+                x - size, y - size, z - size,
+                x + size, y + size, z + size,
+                90
+            );
+        }
+    }
+
+    // Chunk Finder
+    if (showChunkFinder) {
+
+        Map<Long, Integer> results = ChunkFinder.snapshot();
+
+        double markerY = client.player.getY();
+
+        for (Map.Entry<Long, Integer> result :
+                results.entrySet()) {
+
+            long key = result.getKey();
+
+            ChunkPos pos = new ChunkPos(
+                (int) (key & 0xFFFFFFFFL),
+                (int) (key >> 32)
+            );
+
+            double chunkCenterX = pos.getStartX() + 8.0;
+            double chunkCenterZ = pos.getStartZ() + 8.0;
+
+            double dx = chunkCenterX - camera.x;
+            double dz = chunkCenterZ - camera.z;
+
+            if (dx * dx + dz * dz
+                    > maxDistance * maxDistance) {
+                continue;
+            }
+
+            drawBox(
+                vertex, entry,
+                pos.getStartX(),
+                (float) markerY,
+                pos.getStartZ(),
+                pos.getStartX() + 16,
+                (float) markerY + 0.08f,
+                pos.getStartZ() + 16,
+                55
+            );
+        }
+    }
+
+    matrices.pop();
+}
+
+private static void drawBox(
+    VertexConsumer v,
+    MatrixStack.Entry m,
+    float x1, float y1, float z1,
+    float x2, float y2, float z2,
+    int alpha
+) {
+
+    quad(v, m,
+        x1,y1,z2, x2,y1,z2,
+        x2,y2,z2, x1,y2,z2, alpha);
+
+    quad(v, m,
+        x2,y1,z1, x1,y1,z1,
+        x1,y2,z1, x2,y2,z1, alpha);
+
+    quad(v, m,
+        x1,y1,z1, x1,y1,z2,
+        x1,y2,z2, x1,y2,z1, alpha);
+
+    quad(v, m,
+        x2,y1,z2, x2,y1,z1,
+        x2,y2,z1, x2,y2,z2, alpha);
+
+    quad(v, m,
+        x1,y2,z2, x2,y2,z2,
+        x2,y2,z1, x1,y2,z1, alpha);
+
+    quad(v, m,
+        x1,y1,z1, x2,y1,z1,
+        x2,y1,z2, x1,y1,z2, alpha);
+}
+
+private static void quad(
+    VertexConsumer v,
+    MatrixStack.Entry m,
+    float x1, float y1, float z1,
+    float x2, float y2, float z2,
+    float x3, float y3, float z3,
+    float x4, float y4, float z4,
+    int alpha
+) {
+
+    v.vertex(m, x1, y1, z1).color(255, 0, 0, alpha);
+    v.vertex(m, x2, y2, z2).color(255, 0, 0, alpha);
+    v.vertex(m, x3, y3, z3).color(255, 0, 0, alpha);
+    v.vertex(m, x4, y4, z4).color(255, 0, 0, alpha);
+}
+
+}
