@@ -24,6 +24,7 @@ import net.minecraft.block.DropperBlock;
 import net.minecraft.block.AbstractFurnaceBlock;
 
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.font.TextRenderer;
 import net.minecraft.client.render.RenderLayer;
 import net.minecraft.client.render.RenderSetup;
 import net.minecraft.client.render.VertexConsumer;
@@ -42,484 +43,591 @@ import net.minecraft.world.chunk.WorldChunk;
 
 public final class ThroughWallRenderer {
 
-private ThroughWallRenderer() {}
+    private ThroughWallRenderer() {}
 
-private static final List<BlockPos> CHEST_POSITIONS =
-    new ArrayList<>();
+    private static final List<BlockPos> CHEST_POSITIONS =
+        new ArrayList<>();
 
-private static long lastChestScan = 0L;
-private static long lastChunkFinderScan = 0L;
+    private static long lastChestScan = 0L;
+    private static long lastChunkFinderScan = 0L;
 
-private static RenderLayer createLayer(
-        String name,
-        String pipelineName,
-        DepthTestFunction depthTest
-) {
-    RenderPipeline pipeline =
-        RenderPipelinesAccessor.register(
-            RenderPipeline.builder(
-                RenderPipelinesAccessor.getPositionColorSnippet()
-            )
-            .withLocation(
-                Identifier.of("testdon", "pipeline/" + pipelineName)
-            )
-            .withVertexFormat(
-                VertexFormats.POSITION_COLOR,
-                VertexFormat.DrawMode.QUADS
-            )
-            .withBlend(BlendFunction.TRANSLUCENT)
-            .withDepthTestFunction(depthTest)
-            .withDepthWrite(false)
-            .withCull(false)
-            .build()
+    private static RenderLayer createLayer(
+            String name,
+            String pipelineName,
+            DepthTestFunction depthTest
+    ) {
+        RenderPipeline pipeline =
+            RenderPipelinesAccessor.register(
+                RenderPipeline.builder(
+                    RenderPipelinesAccessor.getPositionColorSnippet()
+                )
+                .withLocation(
+                    Identifier.of("testdon", "pipeline/" + pipelineName)
+                )
+                .withVertexFormat(
+                    VertexFormats.POSITION_COLOR,
+                    VertexFormat.DrawMode.QUADS
+                )
+                .withBlend(BlendFunction.TRANSLUCENT)
+                .withDepthTestFunction(depthTest)
+                .withDepthWrite(false)
+                .withCull(false)
+                .build()
+            );
+
+        return RenderLayerAccessor.testdon$create(
+            name,
+            RenderSetup.builder(pipeline).translucent().build()
         );
-
-    return RenderLayerAccessor.testdon$create(
-        name,
-        RenderSetup.builder(pipeline).translucent().build()
-    );
-}
-
-private static final RenderLayer THROUGH_WALLS_LAYER =
-    createLayer(
-        "testdon_through_walls",
-        "through_walls",
-        DepthTestFunction.NO_DEPTH_TEST
-    );
-
-private static final RenderLayer NORMAL_LAYER =
-    createLayer(
-        "testdon_normal",
-        "normal",
-        DepthTestFunction.LEQUAL_DEPTH_TEST
-    );
-
-public static void register() {
-    WorldRenderEvents.AFTER_ENTITIES.register(
-        ThroughWallRenderer::render
-    );
-}
-
-// Container type detection
-private static boolean isContainerEnabled(
-        net.minecraft.block.BlockState state
-) {
-    var block = state.getBlock();
-
-    if (state.isOf(Blocks.CHEST))
-        return TestDonSettings.chestNormal;
-
-    if (state.isOf(Blocks.TRAPPED_CHEST))
-        return TestDonSettings.chestTrapped;
-
-    if (state.isOf(Blocks.ENDER_CHEST))
-        return TestDonSettings.chestEnder;
-
-    if (block instanceof ShulkerBoxBlock)
-        return TestDonSettings.chestShulker;
-
-    if (block instanceof BarrelBlock)
-        return TestDonSettings.chestBarrel;
-
-    if (block instanceof HopperBlock)
-        return TestDonSettings.chestHopper;
-
-    if (block instanceof DispenserBlock)
-        return TestDonSettings.chestDispenser;
-
-    if (block instanceof DropperBlock)
-        return TestDonSettings.chestDropper;
-
-    if (block instanceof AbstractFurnaceBlock)
-        return TestDonSettings.chestFurnace;
-
-    return false;
-}
-
-private static void refreshChestPositions(
-        MinecraftClient client,
-        Vec3d camera,
-        double maxDistance
-) {
-    long now = System.currentTimeMillis();
-
-    if (now - lastChestScan < 1000L) {
-        return;
     }
 
-    lastChestScan = now;
-    CHEST_POSITIONS.clear();
+    private static final RenderLayer THROUGH_WALLS_LAYER =
+        createLayer(
+            "testdon_through_walls",
+            "through_walls",
+            DepthTestFunction.NO_DEPTH_TEST
+        );
 
-    int centerX = client.player.getChunkPos().x;
-    int centerZ = client.player.getChunkPos().z;
+    private static final RenderLayer NORMAL_LAYER =
+        createLayer(
+            "testdon_normal",
+            "normal",
+            DepthTestFunction.LEQUAL_DEPTH_TEST
+        );
 
-    int radius = (int) Math.ceil(maxDistance / 16.0);
+    public static void register() {
+        WorldRenderEvents.AFTER_ENTITIES.register(
+            ThroughWallRenderer::render
+        );
+    }
 
-    var chunkManager = client.world.getChunkManager();
+    // Container type detection
+    private static boolean isContainerEnabled(
+            net.minecraft.block.BlockState state
+    ) {
+        var block = state.getBlock();
 
-    for (int cx = centerX - radius;
-         cx <= centerX + radius; cx++) {
+        if (state.isOf(Blocks.CHEST))
+            return TestDonSettings.chestNormal;
 
-        for (int cz = centerZ - radius;
-             cz <= centerZ + radius; cz++) {
+        if (state.isOf(Blocks.TRAPPED_CHEST))
+            return TestDonSettings.chestTrapped;
 
-            if (!chunkManager.isChunkLoaded(cx, cz)) {
-                continue;
-            }
+        if (state.isOf(Blocks.ENDER_CHEST))
+            return TestDonSettings.chestEnder;
 
-            WorldChunk chunk =
-                chunkManager.getWorldChunk(cx, cz);
+        if (block instanceof ShulkerBoxBlock)
+            return TestDonSettings.chestShulker;
 
-            if (chunk == null) {
-                continue;
-            }
+        if (block instanceof BarrelBlock)
+            return TestDonSettings.chestBarrel;
 
-            for (var blockEntity :
-                    chunk.getBlockEntities().values()) {
+        if (block instanceof HopperBlock)
+            return TestDonSettings.chestHopper;
 
-                var state = blockEntity.getCachedState();
+        if (block instanceof DispenserBlock)
+            return TestDonSettings.chestDispenser;
 
-                if (!isContainerEnabled(state)) {
+        if (block instanceof DropperBlock)
+            return TestDonSettings.chestDropper;
+
+        if (block instanceof AbstractFurnaceBlock)
+            return TestDonSettings.chestFurnace;
+
+        return false;
+    }
+
+    private static void refreshChestPositions(
+            MinecraftClient client,
+            Vec3d camera,
+            double maxDistance
+    ) {
+        long now = System.currentTimeMillis();
+
+        if (now - lastChestScan < 1000L) {
+            return;
+        }
+
+        lastChestScan = now;
+        CHEST_POSITIONS.clear();
+
+        int centerX = client.player.getChunkPos().x;
+        int centerZ = client.player.getChunkPos().z;
+
+        int radius = (int) Math.ceil(maxDistance / 16.0);
+
+        var chunkManager = client.world.getChunkManager();
+
+        for (int cx = centerX - radius;
+             cx <= centerX + radius; cx++) {
+
+            for (int cz = centerZ - radius;
+                 cz <= centerZ + radius; cz++) {
+
+                if (!chunkManager.isChunkLoaded(cx, cz)) {
                     continue;
                 }
 
-                BlockPos pos = blockEntity.getPos();
+                WorldChunk chunk =
+                    chunkManager.getWorldChunk(cx, cz);
 
-                double dx = pos.getX() + 0.5 - camera.x;
-                double dy = pos.getY() + 0.5 - camera.y;
-                double dz = pos.getZ() + 0.5 - camera.z;
+                if (chunk == null) {
+                    continue;
+                }
 
-                if (dx * dx + dy * dy + dz * dz
-                        <= maxDistance * maxDistance) {
+                for (var blockEntity :
+                        chunk.getBlockEntities().values()) {
 
-                    CHEST_POSITIONS.add(pos.toImmutable());
+                    var state = blockEntity.getCachedState();
+
+                    if (!isContainerEnabled(state)) {
+                        continue;
+                    }
+
+                    BlockPos pos = blockEntity.getPos();
+
+                    double dx = pos.getX() + 0.5 - camera.x;
+                    double dy = pos.getY() + 0.5 - camera.y;
+                    double dz = pos.getZ() + 0.5 - camera.z;
+
+                    if (dx * dx + dy * dy + dz * dz
+                            <= maxDistance * maxDistance) {
+
+                        CHEST_POSITIONS.add(pos.toImmutable());
+                    }
                 }
             }
         }
     }
-}
 
-private static void refreshChunkFinder(
-        MinecraftClient client,
-        double maxDistance
-) {
-    long now = System.currentTimeMillis();
+    private static void refreshChunkFinder(
+            MinecraftClient client,
+            double maxDistance
+    ) {
+        long now = System.currentTimeMillis();
 
-    if (now - lastChunkFinderScan < 1000L) {
-        return;
-    }
+        if (now - lastChunkFinderScan < 1000L) {
+            return;
+        }
 
-    lastChunkFinderScan = now;
+        lastChunkFinderScan = now;
 
-    int centerX = client.player.getChunkPos().x;
-    int centerZ = client.player.getChunkPos().z;
+        int centerX = client.player.getChunkPos().x;
+        int centerZ = client.player.getChunkPos().z;
 
-    int radius = (int) Math.ceil(maxDistance / 16.0);
+        int radius = (int) Math.ceil(maxDistance / 16.0);
 
-    var chunkManager = client.world.getChunkManager();
+        var chunkManager = client.world.getChunkManager();
 
-    for (int cx = centerX - radius;
-         cx <= centerX + radius; cx++) {
+        for (int cx = centerX - radius;
+             cx <= centerX + radius; cx++) {
 
-        for (int cz = centerZ - radius;
-             cz <= centerZ + radius; cz++) {
+            for (int cz = centerZ - radius;
+                 cz <= centerZ + radius; cz++) {
 
-            if (!chunkManager.isChunkLoaded(cx, cz)) {
-                continue;
-            }
+                if (!chunkManager.isChunkLoaded(cx, cz)) {
+                    continue;
+                }
 
-            WorldChunk chunk =
-                chunkManager.getWorldChunk(cx, cz);
+                WorldChunk chunk =
+                    chunkManager.getWorldChunk(cx, cz);
 
-            if (chunk != null) {
-                ChunkFinder.scan(chunk);
+                if (chunk != null) {
+                    ChunkFinder.scan(chunk);
+                }
             }
         }
     }
-}
 
-private static int clampColor(int value) {
-    return Math.max(0, Math.min(255, value));
-}
-
-private static void render(WorldRenderContext context) {
-
-    MinecraftClient client = MinecraftClient.getInstance();
-
-    if (client.world == null || client.player == null) {
-        return;
+    private static int clampColor(int value) {
+        return Math.max(0, Math.min(255, value));
     }
 
-    boolean showEntities = TestDonSettings.entities;
-    boolean showChests = TestDonSettings.chests;
-    boolean showSounds = TestDonSettings.sounds;
-    boolean showChunkFinder = TestDonSettings.chunkFinder;
+    // Draw Chunk Finder count label
+    private static void renderChunkLabel(
+            MinecraftClient client,
+            VertexConsumerProvider consumers,
+            MatrixStack matrices,
+            double x,
+            double y,
+            double z,
+            int count
+    ) {
+        String text = String.valueOf(count);
 
-    if (!showEntities && !showChests
-            && !showSounds && !showChunkFinder) {
-        return;
+        TextRenderer textRenderer = client.textRenderer;
+
+        matrices.push();
+
+        // The main render matrix already has camera translation.
+        matrices.translate(x, y, z);
+
+        matrices.multiply(
+            client.gameRenderer.getCamera().getRotation()
+        );
+
+        matrices.scale(-0.025f, -0.025f, 0.025f);
+
+        float textX =
+            -textRenderer.getWidth(text) / 2.0f;
+
+        textRenderer.draw(
+            text,
+            textX,
+            0,
+            0xFFFFFFFF,
+            true,
+            matrices.peek().getPositionMatrix(),
+            consumers,
+            TextRenderer.TextLayerType.SEE_THROUGH,
+            0x80000000,
+            15728880
+        );
+
+        matrices.pop();
     }
 
-    MatrixStack matrices = context.matrices();
-    VertexConsumerProvider consumers = context.consumers();
+    private static void render(WorldRenderContext context) {
 
-    if (matrices == null || consumers == null) {
-        return;
-    }
+        MinecraftClient client = MinecraftClient.getInstance();
 
-    Vec3d camera =
-        client.gameRenderer.getCamera().getCameraPos();
-
-    double maxDistance =
-        client.options.getViewDistance().getValue() * 16.0;
-
-    if (showChests) {
-        refreshChestPositions(client, camera, maxDistance);
-    } else {
-        CHEST_POSITIONS.clear();
-    }
-
-    if (showChunkFinder) {
-        refreshChunkFinder(client, maxDistance);
-    } else {
-        ChunkFinder.clear();
-    }
-
-    VertexConsumer vertex =
-        consumers.getBuffer(THROUGH_WALLS_LAYER);
-
-    matrices.push();
-    matrices.translate(-camera.x, -camera.y, -camera.z);
-
-    MatrixStack.Entry entry = matrices.peek();
-
-    // Entity ESP
-    if (showEntities) {
-
-        for (Entity entity : client.world.getEntities()) {
-
-            if (entity == client.player || entity.isRemoved()) {
-                continue;
-            }
-
-            double dx = entity.getX() - camera.x;
-            double dy = entity.getY() - camera.y;
-            double dz = entity.getZ() - camera.z;
-
-            if (dx * dx + dy * dy + dz * dz
-                    > maxDistance * maxDistance) {
-                continue;
-            }
-
-            var box = entity.getBoundingBox();
-
-            drawBox(
-                vertex, entry,
-                (float) box.minX,
-                (float) box.minY,
-                (float) box.minZ,
-                (float) box.maxX,
-                (float) box.maxY,
-                (float) box.maxZ,
-                150
-            );
+        if (client.world == null || client.player == null) {
+            return;
         }
-    }
 
-    // Chest ESP - RGB Color
-    if (showChests) {
+        boolean showEntities = TestDonSettings.entities;
+        boolean showChests = TestDonSettings.chests;
+        boolean showSounds = TestDonSettings.sounds;
+        boolean showChunkFinder = TestDonSettings.chunkFinder;
 
-        int red = clampColor(TestDonSettings.chestRed);
-        int green = clampColor(TestDonSettings.chestGreen);
-        int blue = clampColor(TestDonSettings.chestBlue);
-        int alpha = clampColor(TestDonSettings.chestOpacity);
+        if (!showEntities && !showChests
+                && !showSounds && !showChunkFinder) {
+            return;
+        }
 
-        if (TestDonSettings.chestBox) {
+        MatrixStack matrices = context.matrices();
+        VertexConsumerProvider consumers = context.consumers();
 
-            for (BlockPos pos : CHEST_POSITIONS) {
+        if (matrices == null || consumers == null) {
+            return;
+        }
 
-                drawColoredBox(
+        Vec3d camera =
+            client.gameRenderer.getCamera().getCameraPos();
+
+        double maxDistance =
+            client.options.getViewDistance().getValue() * 16.0;
+
+        if (showChests) {
+            refreshChestPositions(client, camera, maxDistance);
+        } else {
+            CHEST_POSITIONS.clear();
+        }
+
+        if (showChunkFinder) {
+            refreshChunkFinder(client, maxDistance);
+        } else {
+            ChunkFinder.clear();
+            lastChunkFinderScan = 0L;
+        }
+
+        VertexConsumer vertex =
+            consumers.getBuffer(THROUGH_WALLS_LAYER);
+
+        matrices.push();
+        matrices.translate(-camera.x, -camera.y, -camera.z);
+
+        MatrixStack.Entry entry = matrices.peek();
+
+        // Entity ESP
+        if (showEntities) {
+
+            for (Entity entity : client.world.getEntities()) {
+
+                if (entity == client.player || entity.isRemoved()) {
+                    continue;
+                }
+
+                double dx = entity.getX() - camera.x;
+                double dy = entity.getY() - camera.y;
+                double dz = entity.getZ() - camera.z;
+
+                if (dx * dx + dy * dy + dz * dz
+                        > maxDistance * maxDistance) {
+                    continue;
+                }
+
+                var box = entity.getBoundingBox();
+
+                drawBox(
                     vertex, entry,
-                    pos.getX(),
-                    pos.getY(),
-                    pos.getZ(),
-                    pos.getX() + 1,
-                    pos.getY() + 1,
-                    pos.getZ() + 1,
-                    red, green, blue, alpha
+                    (float) box.minX,
+                    (float) box.minY,
+                    (float) box.minZ,
+                    (float) box.maxX,
+                    (float) box.maxY,
+                    (float) box.maxZ,
+                    150
                 );
             }
         }
-    }
 
-    // Sound markers
-    if (showSounds) {
+        // Chest ESP - RGB Color
+        if (showChests) {
 
-        for (SoundMarkers.Marker marker : SoundMarkers.snapshot()) {
+            int red = clampColor(TestDonSettings.chestRed);
+            int green = clampColor(TestDonSettings.chestGreen);
+            int blue = clampColor(TestDonSettings.chestBlue);
+            int alpha = clampColor(TestDonSettings.chestOpacity);
 
-            float x = (float) marker.x();
-            float y = (float) marker.y();
-            float z = (float) marker.z();
+            if (TestDonSettings.chestBox) {
 
-            float size = 0.2f;
+                for (BlockPos pos : CHEST_POSITIONS) {
 
-            drawBox(
-                vertex, entry,
-                x - size, y - size, z - size,
-                x + size, y + size, z + size,
-                90
-            );
-        }
-    }
-
-    // Chunk Finder
-    if (showChunkFinder) {
-
-        Map<Long, Integer> results = ChunkFinder.snapshot();
-
-        double markerY = client.player.getY();
-
-        for (Map.Entry<Long, Integer> result :
-                results.entrySet()) {
-
-            long key = result.getKey();
-
-            ChunkPos pos = new ChunkPos(
-                (int) (key & 0xFFFFFFFFL),
-                (int) (key >> 32)
-            );
-
-            double chunkCenterX = pos.getStartX() + 8.0;
-            double chunkCenterZ = pos.getStartZ() + 8.0;
-
-            double dx = chunkCenterX - camera.x;
-            double dz = chunkCenterZ - camera.z;
-
-            if (dx * dx + dz * dz
-                    > maxDistance * maxDistance) {
-                continue;
+                    drawColoredBox(
+                        vertex, entry,
+                        pos.getX(),
+                        pos.getY(),
+                        pos.getZ(),
+                        pos.getX() + 1,
+                        pos.getY() + 1,
+                        pos.getZ() + 1,
+                        red, green, blue, alpha
+                    );
+                }
             }
-
-            drawBox(
-                vertex, entry,
-                pos.getStartX(),
-                (float) markerY,
-                pos.getStartZ(),
-                pos.getStartX() + 16,
-                (float) markerY + 0.08f,
-                pos.getStartZ() + 16,
-                55
-            );
         }
+
+        // Sound markers
+        if (showSounds) {
+
+            for (SoundMarkers.Marker marker :
+                    SoundMarkers.snapshot()) {
+
+                float x = (float) marker.x();
+                float y = (float) marker.y();
+                float z = (float) marker.z();
+
+                float size = 0.2f;
+
+                drawBox(
+                    vertex, entry,
+                    x - size, y - size, z - size,
+                    x + size, y + size, z + size,
+                    90
+                );
+            }
+        }
+
+        // Chunk Finder
+        if (showChunkFinder) {
+
+            Map<Long, ChunkFinder.ChunkData> results =
+                ChunkFinder.snapshotDetails();
+
+            double markerY = client.player.getY();
+
+            for (Map.Entry<Long, ChunkFinder.ChunkData> result :
+                    results.entrySet()) {
+
+                long key = result.getKey();
+
+                ChunkFinder.ChunkData data = result.getValue();
+
+                ChunkPos pos = new ChunkPos(
+                    (int) (key & 0xFFFFFFFFL),
+                    (int) (key >> 32)
+                );
+
+                double chunkCenterX = pos.getStartX() + 8.0;
+                double chunkCenterZ = pos.getStartZ() + 8.0;
+
+                double dx = chunkCenterX - camera.x;
+                double dz = chunkCenterZ - camera.z;
+
+                if (dx * dx + dz * dz
+                        > maxDistance * maxDistance) {
+                    continue;
+                }
+
+                boolean hasStorage = data.storage() > 0;
+                boolean hasMachines = data.machines() > 0;
+                boolean hasRedstone = data.redstone() > 0;
+
+                int types = 0;
+
+                if (hasStorage) types++;
+                if (hasMachines) types++;
+                if (hasRedstone) types++;
+
+                int red;
+                int green;
+                int blue;
+
+                if (types > 1) {
+                    // Mixed activity
+                    red = 255;
+                    green = 220;
+                    blue = 0;
+
+                } else if (hasRedstone) {
+                    // Redstone
+                    red = 190;
+                    green = 40;
+                    blue = 255;
+
+                } else if (hasStorage) {
+                    // Storage
+                    red = 40;
+                    green = 170;
+                    blue = 255;
+
+                } else {
+                    // Machines
+                    red = 255;
+                    green = 125;
+                    blue = 25;
+                }
+
+                int alpha = Math.min(
+                    180,
+                    65 + data.total() * 3
+                );
+
+                drawColoredBox(
+                    vertex,
+                    entry,
+                    pos.getStartX(),
+                    (float) markerY,
+                    pos.getStartZ(),
+                    pos.getStartX() + 16,
+                    (float) markerY + 0.08f,
+                    pos.getStartZ() + 16,
+                    red,
+                    green,
+                    blue,
+                    alpha
+                );
+
+                // Number above the chunk marker
+                renderChunkLabel(
+                    client,
+                    consumers,
+                    matrices,
+                    chunkCenterX,
+                    markerY + 0.6,
+                    chunkCenterZ,
+                    data.total()
+                );
+            }
+        }
+
+        matrices.pop();
     }
 
-    matrices.pop();
-}
+    // Original box drawing - other ESP modules
+    private static void drawBox(
+        VertexConsumer v,
+        MatrixStack.Entry m,
+        float x1, float y1, float z1,
+        float x2, float y2, float z2,
+        int alpha
+    ) {
 
-// Original box drawing - other ESP modules
-private static void drawBox(
-    VertexConsumer v,
-    MatrixStack.Entry m,
-    float x1, float y1, float z1,
-    float x2, float y2, float z2,
-    int alpha
-) {
+        quad(v, m,
+            x1,y1,z2, x2,y1,z2,
+            x2,y2,z2, x1,y2,z2, alpha);
 
-    quad(v, m,
-        x1,y1,z2, x2,y1,z2,
-        x2,y2,z2, x1,y2,z2, alpha);
+        quad(v, m,
+            x2,y1,z1, x1,y1,z1,
+            x1,y2,z1, x2,y2,z1, alpha);
 
-    quad(v, m,
-        x2,y1,z1, x1,y1,z1,
-        x1,y2,z1, x2,y2,z1, alpha);
+        quad(v, m,
+            x1,y1,z1, x1,y1,z2,
+            x1,y2,z2, x1,y2,z1, alpha);
 
-    quad(v, m,
-        x1,y1,z1, x1,y1,z2,
-        x1,y2,z2, x1,y2,z1, alpha);
+        quad(v, m,
+            x2,y1,z2, x2,y1,z1,
+            x2,y2,z1, x2,y2,z2, alpha);
 
-    quad(v, m,
-        x2,y1,z2, x2,y1,z1,
-        x2,y2,z1, x2,y2,z2, alpha);
+        quad(v, m,
+            x1,y2,z2, x2,y2,z2,
+            x2,y2,z1, x1,y2,z1, alpha);
 
-    quad(v, m,
-        x1,y2,z2, x2,y2,z2,
-        x2,y2,z1, x1,y2,z1, alpha);
+        quad(v, m,
+            x1,y1,z1, x2,y1,z1,
+            x2,y1,z2, x1,y1,z2, alpha);
+    }
 
-    quad(v, m,
-        x1,y1,z1, x2,y1,z1,
-        x2,y1,z2, x1,y1,z2, alpha);
-}
+    // Colored box drawing - Chest ESP and Chunk Finder
+    private static void drawColoredBox(
+        VertexConsumer v,
+        MatrixStack.Entry m,
+        float x1, float y1, float z1,
+        float x2, float y2, float z2,
+        int red, int green, int blue, int alpha
+    ) {
 
-// Colored box drawing - Chest ESP
-private static void drawColoredBox(
-    VertexConsumer v,
-    MatrixStack.Entry m,
-    float x1, float y1, float z1,
-    float x2, float y2, float z2,
-    int red, int green, int blue, int alpha
-) {
+        coloredQuad(v, m,
+            x1,y1,z2, x2,y1,z2,
+            x2,y2,z2, x1,y2,z2,
+            red, green, blue, alpha);
 
-    coloredQuad(v, m,
-        x1,y1,z2, x2,y1,z2,
-        x2,y2,z2, x1,y2,z2,
-        red, green, blue, alpha);
+        coloredQuad(v, m,
+            x2,y1,z1, x1,y1,z1,
+            x1,y2,z1, x2,y2,z1,
+            red, green, blue, alpha);
 
-    coloredQuad(v, m,
-        x2,y1,z1, x1,y1,z1,
-        x1,y2,z1, x2,y2,z1,
-        red, green, blue, alpha);
+        coloredQuad(v, m,
+            x1,y1,z1, x1,y1,z2,
+            x1,y2,z2, x1,y2,z1,
+            red, green, blue, alpha);
 
-    coloredQuad(v, m,
-        x1,y1,z1, x1,y1,z2,
-        x1,y2,z2, x1,y2,z1,
-        red, green, blue, alpha);
+        coloredQuad(v, m,
+            x2,y1,z2, x2,y1,z1,
+            x2,y2,z1, x2,y2,z2,
+            red, green, blue, alpha);
 
-    coloredQuad(v, m,
-        x2,y1,z2, x2,y1,z1,
-        x2,y2,z1, x2,y2,z2,
-        red, green, blue, alpha);
+        coloredQuad(v, m,
+            x1,y2,z2, x2,y2,z2,
+            x2,y2,z1, x1,y2,z1,
+            red, green, blue, alpha);
 
-    coloredQuad(v, m,
-        x1,y2,z2, x2,y2,z2,
-        x2,y2,z1, x1,y2,z1,
-        red, green, blue, alpha);
+        coloredQuad(v, m,
+            x1,y1,z1, x2,y1,z1,
+            x2,y1,z2, x1,y1,z2,
+            red, green, blue, alpha);
+    }
 
-    coloredQuad(v, m,
-        x1,y1,z1, x2,y1,z1,
-        x2,y1,z2, x1,y1,z2,
-        red, green, blue, alpha);
-}
+    private static void quad(
+        VertexConsumer v,
+        MatrixStack.Entry m,
+        float x1, float y1, float z1,
+        float x2, float y2, float z2,
+        float x3, float y3, float z3,
+        float x4, float y4, float z4,
+        int alpha
+    ) {
 
-private static void quad(
-    VertexConsumer v,
-    MatrixStack.Entry m,
-    float x1, float y1, float z1,
-    float x2, float y2, float z2,
-    float x3, float y3, float z3,
-    float x4, float y4, float z4,
-    int alpha
-) {
+        v.vertex(m, x1, y1, z1).color(255, 0, 0, alpha);
+        v.vertex(m, x2, y2, z2).color(255, 0, 0, alpha);
+        v.vertex(m, x3, y3, z3).color(255, 0, 0, alpha);
+        v.vertex(m, x4, y4, z4).color(255, 0, 0, alpha);
+    }
 
-    v.vertex(m, x1, y1, z1).color(255, 0, 0, alpha);
-    v.vertex(m, x2, y2, z2).color(255, 0, 0, alpha);
-    v.vertex(m, x3, y3, z3).color(255, 0, 0, alpha);
-    v.vertex(m, x4, y4, z4).color(255, 0, 0, alpha);
-}
+    private static void coloredQuad(
+        VertexConsumer v,
+        MatrixStack.Entry m,
+        float x1, float y1, float z1,
+        float x2, float y2, float z2,
+        float x3, float y3, float z3,
+        float x4, float y4, float z4,
+        int red, int green, int blue, int alpha
+    ) {
 
-private static void coloredQuad(
-    VertexConsumer v,
-    MatrixStack.Entry m,
-    float x1, float y1, float z1,
-    float x2, float y2, float z2,
-    float x3, float y3, float z3,
-    float x4, float y4, float z4,
-    int red, int green, int blue, int alpha
-) {
-
-    v.vertex(m, x1, y1, z1).color(red, green, blue, alpha);
-    v.vertex(m, x2, y2, z2).color(red, green, blue, alpha);
-    v.vertex(m, x3, y3, z3).color(red, green, blue, alpha);
-    v.vertex(m, x4, y4, z4).color(red, green, blue, alpha);
-}
-
-}
+        v.vertex(m, x1, y1, z1).color(red, green, blue, alpha);
+        v.vertex(m, x2, y2, z2).color(red, green, blue, alpha);
+        v.vertex(m, x3, y3, z3).color(red, green, blue, alpha);
+        v.vertex(m, x4, y4, z4).color(red, green, blue, alpha);
+    }
+            }
