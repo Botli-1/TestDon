@@ -22,7 +22,9 @@ public final class ChunkFinder {
         new HashMap<>();
 
     private static final long SCAN_INTERVAL = 5000L;
-    private static final long RESULT_TIMEOUT = 15000L;
+
+    // Keep results longer because scanning is now gradual.
+    private static final long RESULT_TIMEOUT = 60000L;
 
     private static final int MINIMUM_ELEMENTS = 3;
 
