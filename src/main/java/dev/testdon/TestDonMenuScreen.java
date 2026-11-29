@@ -250,8 +250,9 @@ private int getSliderColor(int slider) {
     };
 }
 
+// تم تحريك المنزلقات للأسفل لمنع تداخلها مع المعاينة.
 private int sliderY(int slider) {
-    return cardStartY + 30 + slider * 27;
+    return cardStartY + 55 + slider * 27;
 }
 
 private int sliderX() {
@@ -381,7 +382,7 @@ private void renderChestSettings(
     );
 
     // Color preview
-    int previewY = cardStartY + 5;
+    int previewY = cardStartY + 25;
 
     context.drawText(
         textRenderer,
@@ -813,4 +814,4 @@ public boolean keyPressed(KeyInput input) {
     return super.keyPressed(input);
 }
 
-            }
+                       }
